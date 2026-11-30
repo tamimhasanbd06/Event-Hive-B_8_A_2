@@ -1,32 +1,28 @@
-import { RequestHandler } from "express";
-import { passwordHelpers } from "../../utils/passwordHelpers";
-import pool from "../../config/db";
 
-const register: RequestHandler = async (req, res, next) => {
-    try {
-        const { name, email, password, role } = req.body;
+import type { RequestHandler } from "express";
 
-        const hashedPassword = await passwordHelpers.hashPassword(password);
+import { authService } from "./auth.service.js";
 
-        const query = `
-            INSERT INTO users (name, email, password, role)
-            VALUES ($1, $2, $3, $4)
-            RETURNING id, name, email, role
-        `;
+import type { SignupInput } from "./auth.types.js";
 
-        const values = [name, email, hashedPassword, role];
+const register: RequestHandler = async (
+    req,
+    res
+) => {
+    const userData = req.body as SignupInput;
 
-        const result = await pool.query(query, values);
+    const user = await authService.register(userData);
 
-        res.status(201).json({
-            success: true,
-            message: "User registered successfully",
-            data: result.rows[0],
-        });
-
-    } catch (error) {
-        next(error);
-    }
+    res.status(201).json({
+        success: true,
+        message: "User registered successfully",
+        data: user,
+    });
 };
 
 export default register;
+
+export const login: RequestHandler = async (req, res) => {
+    const data = await authService.login(req.body);
+    res.status(200).json({success: true, message: 'Login successful', data});
+};
