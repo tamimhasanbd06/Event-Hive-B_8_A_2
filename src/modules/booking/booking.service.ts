@@ -17,6 +17,12 @@ export const bookingService = {
         return repo.create(client,input,user.id,event.price);
     }),
     list: (user:Identity) => repo.list(user.id),
+    async getById(id: number, user: Identity) {
+        const booking = await repo.findById(id);
+        if (!booking) throw new AppError(404, 'Booking not found');
+        if (booking.attendee_id !== user.id) throw new AppError(403, 'Forbidden');
+        return booking;
+    },
     cancel: (id:number,user:Identity) => transaction(async client => {
         const initial = await repo.find(client,id);
         if (!initial) throw new AppError(404,'Booking not found');
