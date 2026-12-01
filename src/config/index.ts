@@ -52,7 +52,7 @@ if (!result.success) {
         );
     });
 
-    process.exit(1);
+    throw new Error("Invalid environment configuration; check required environment variables.");
 }
 
 const config = {

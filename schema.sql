@@ -1,3 +1,5 @@
+BEGIN;
+
 
 -- ==========================================
 -- EventHive Database Schema
@@ -150,3 +152,21 @@ CREATE TRIGGER bookings_updated_at
 BEFORE UPDATE ON bookings
 FOR EACH ROW
 EXECUTE FUNCTION update_timestamp();
+
+-- Guard direct SQL deletes too, not only API deletes.
+CREATE OR REPLACE FUNCTION prevent_confirmed_event_delete()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM bookings WHERE event_id = OLD.id AND status = 'confirmed') THEN
+        RAISE EXCEPTION 'Event has confirmed bookings' USING ERRCODE = '23514';
+    END IF;
+    RETURN OLD;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS events_confirmed_delete_guard ON events;
+CREATE TRIGGER events_confirmed_delete_guard
+BEFORE DELETE ON events
+FOR EACH ROW EXECUTE FUNCTION prevent_confirmed_event_delete();
+
+COMMIT;

@@ -1,4 +1,4 @@
-
+import { pathToFileURL } from "node:url";
 import app from "./app.js";
 import config from "./config/index.js";
 import pool from "./config/db.js";
@@ -66,4 +66,10 @@ const startServer = async (): Promise<void> => {
     }
 };
 
-void startServer();
+// Vercel imports the default Express handler; only a direct local invocation listens.
+export default app;
+
+const entry = process.argv[1];
+if (process.env.VERCEL !== "1" && entry && pathToFileURL(entry).href === import.meta.url) {
+    void startServer();
+}

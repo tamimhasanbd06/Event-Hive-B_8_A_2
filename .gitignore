@@ -36,3 +36,8 @@ desktop.ini
 # Temporary files
 *.tmp
 *.temp
+
+# Local tooling and deployment
+.venv/
+venv/
+.vercel/

@@ -10,6 +10,5 @@ const router = Router();
 router.use(authenticate);
 router.post('/',validateRequest(createBookingSchema),controller.create);
 router.get('/',controller.list);
-router.get('/:id',controller.getById);
 router.patch('/:id/cancel',controller.cancel);
 export default router;

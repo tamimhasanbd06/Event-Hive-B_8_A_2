@@ -1,0 +1,19 @@
+import { defineConfig } from "tsup";
+
+export default defineConfig({
+  entry: ["src/server.ts"],
+  format: ["esm"],
+  platform: "node",
+  target: "node24",
+  outDir: "dist",
+  clean: true,
+  bundle: true,
+  splitting: false,
+  sourcemap: true,
+  // Keep native bcrypt and other runtime dependencies external.
+  external: ["bcrypt", "cors", "dotenv", "express", "jsonwebtoken", "pg", "zod"],
+  banner: {
+    js: `import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);`,
+  },
+});
