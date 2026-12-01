@@ -1,6 +1,9 @@
 import { Router } from 'express';
+
 import { authenticate } from '../../middleware/auth.middleware.js';
+
 import validateRequest from '../../middleware/validate.middleware.js';
+
 import { createBookingSchema } from './booking.validation.js';
 import * as controller from './booking.controller.js';
 const router = Router();
