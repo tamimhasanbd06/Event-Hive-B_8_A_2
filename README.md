@@ -1,458 +1,630 @@
-# EventHive – Event & Ticket Booking API
+# EventHive
 
-A modular Express 5 API built with strict TypeScript, PostgreSQL (`pg.Pool`), bcrypt and JWT. Attendees can browse events, book and cancel tickets; organizers can additionally manage their own events. No ORM is used. The assignment's ten endpoint contracts are documented below.
+A backend-only REST API built with **Node.js**, **Express 5**, **TypeScript**, and **PostgreSQL** (`pg.Pool`) for managing events, user authentication, and concurrency-safe ticket bookings. There is no frontend application in this repository.
 
-**Live deployment URL:** Pending — replace with the actual public Vercel URL after deployment.  
-**Interview video URL:** Pending — add your own public video link before final submission.  
-**GitHub repository:** Keep your existing public repository and commit history; update the README with its public URL.
+## Project Links
 
-## Local setup and deployment (recommended, lockfile-synchronized)
-
-Use Node.js **24.x LTS** (`.nvmrc` and `engines.node` match). This edition retains the exact original installed-version records and uses the TypeScript compiler rather than requiring an additional bundler. No API contracts or business logic changed during the dependency audit.
-
-```powershell
-npm ci --include=dev
-Copy-Item .env.example .env
-node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
-npm run verify
-```
-
-Edit `.env` before starting the app. Use a fresh secret, never a placeholder or a secret from the original ZIP. Apply `schema.sql` using the Neon/Supabase PostgreSQL SQL editor before testing; backup an existing database first. For Vercel use the provider's pooled TLS connection URL. Run the following read-only check, then start the server:
-
-```powershell
-npm run check:db
-npm start
-```
-
-`npm run dev` uses tsx watch. `npm run build` cleans dist and compiles the strict TypeScript sources to `dist/server.js`; emit is disabled on compiler errors. `npm run verify` runs the dependency audit, strict typecheck, build and a local smoke test that does not access the database. Run `npm ls --all` and `npm audit --omit=dev` when internet access is available; investigate advisories instead of forcing major upgrades.
-
-| Environment variable | Meaning |
+| Resource | Link |
 |---|---|
-| `DATABASE_URL` | Provider's pooled PostgreSQL TLS connection URL |
-| `JWT_SECRET` | Fresh random secret, minimum 32 characters |
-| `JWT_EXPIRES_IN` | Expiry e.g. `7d` |
-| `PORT` | Local only, default 5000 |
-| `NODE_ENV` | Local development/test; Vercel manages production |
-| `CORS_ORIGIN` | Optional frontend origin; default http://localhost:3000 |
+| **Live API** | [https://event-hive-b-8-a-2.vercel.app/](https://event-hive-b-8-a-2.vercel.app/) |
+| **GitHub Repository** | [https://github.com/tamimhasanbd06/Event-Hive-B_8_A_2](https://github.com/tamimhasanbd06/Event-Hive-B_8_A_2) |
+| **Interview Video** | [https://www.youtube.com/watch?v=emtZvd_WRug](https://www.youtube.com/watch?v=emtZvd_WRug) |
 
-## Native Express deployment on Vercel
+## Live API Information
 
-The active `vercel.json` uses the native Express preset and a strict typecheck build gate. Vercel recognizes `src/app.ts`, which exports the Express handler; it builds the function from source rather than relying on a prebuilt `dist/server.js`. `src/server.ts` remains the local production listener. No legacy `builds`/`routes` are active. Do not upload `node_modules`, `.env`, or locally built dist; Linux resolves native bcrypt and platform-specific dependencies during installation.
+- **Base URL:** `https://event-hive-b-8-a-2.vercel.app`
+- **API Prefix:** `/api/v1`
+- **Verified Public `GET` Endpoints on Live Deployment:**
+  - `GET /` → `200 OK` (`{ "message": "EventHive API is running" }`)
+  - `GET /api/v1/events` → `200 OK` (returns public event list)
+  - `GET /api/v1/events/:id` → `200 OK` for existing event, `400` (`"Invalid id"`) for non-numeric ID, `404` (`"Event not found"`) for missing ID
+  - `GET /api/v1/bookings` (without token) → `401 Unauthorized` (`"Invalid or missing authentication token"`)
+  - Unmatched routes → `404 Not Found` (`"Route not found"`)
 
-1. Confirm `npm ci --include=dev`, `npm run verify`, `npm run check:db` and the integration tests pass on Node 24. Keep the existing `.git` directory and commit the synchronized lockfile. If replacing the previous project, delete its old root `tsup.config.ts` and `vercel.native.json` or start from this clean directory with your existing Git history.
-2. Apply `schema.sql` to the target database; this project does not automatically create tables on Vercel. Create separate Preview and Production databases/secrets when possible.
-3. Install the current Vercel CLI (`npm i -g vercel`; native Express requires 47.0.5 or later), `vercel login`, then `vercel link`. In Project Settings select Express, Node.js 24.x, correct project root, and remove old dashboard build/output overrides. Use the supplied configuration: install `npm ci --include=dev`, build `npm run typecheck`, no custom output directory.
-4. Add `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN` and optional `CORS_ORIGIN` in Project Settings > Environment Variables for the correct deployment environments. Do not set PORT on Vercel.
-5. Run `vercel` for Preview; inspect logs and test `/` plus `/api/v1/events` and protected endpoints with Postman. After verification run `vercel --prod`. Update the live URL above with the real URL. Git-based deployment is supported as well.
+## Features
 
-Official references: https://vercel.com/docs/frameworks/backend/express and https://vercel.com/docs/project-configuration/vercel-json.
+- **JWT Authentication & Role Support:** Signup with bcrypt password hashing, login with HS256 JWT issuance (`id`, `role`), and support for `attendee` and `organizer` roles.
+- **Event Management:** Public event listing with case-insensitive partial search (`title` or `description`), public single-event details with organizer info, and organizer-owned creation, update, and deletion.
+- **Ticket Booking & Cancellation:** Transactional ticket booking and cancellation with PostgreSQL `FOR UPDATE` row locking, seat capacity checks, price snapshot preservation, and duplicate cancellation prevention (`409`).
+- **Strict Request Validation & Centralized Error Handling:** Zod schema validation with `.strict()` body parsing, positive 32-bit ID validation (`parseId`), `AppError` handling, and global 404/error middleware.
+- **Database Integrity:** Parameterized raw SQL queries (`$1, $2, ...`), `pg.Pool` connection pooling, `CHECK` constraints, foreign key rules (`ON DELETE RESTRICT` / `ON DELETE CASCADE`), `updated_at` triggers, and a delete-guard trigger preventing deletion of events with confirmed bookings.
 
-### Optional tsup workflow (only if required by your instructor)
+## Technologies Used
 
-The earlier requested tsup config and legacy Vercel config are preserved in `deployment/` as examples, not active configs. The default avoids a missing tsup lock entry and reduces bundling complexity. To restore tsup with a real registry connection:
+| Technology | Version / Configuration | Purpose |
+|---|---|---|
+| **Node.js** | `^22.0.0 \|\| ^24.0.0` (`.nvmrc`: `24`) | JavaScript runtime |
+| **TypeScript** | `^7.0.2` (`strict`, `NodeNext`, `noImplicitAny`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`) | Static typing and compilation |
+| **Express** | `^5.3.0` | HTTP server and routing |
+| **PostgreSQL (`pg`)** | `^8.23.1` | Native PostgreSQL driver & `pg.Pool` (no ORM) |
+| **bcrypt** | `^6.0.0` | Password hashing (10 salt rounds) |
+| **jsonwebtoken** | `^9.0.3` | HS256 JWT signing and verification |
+| **Zod** | `^4.6.7` | Request body and environment validation |
+| **cors** | `^2.8.6` | CORS middleware |
+| **dotenv** | `^18.0.10` | `.env` configuration loader |
+| **tsx** | `^4.23.15` (dev) | TypeScript watch runner for local development |
 
-```powershell
-npm install --save-dev --save-exact tsup@8.5.1
-Copy-Item deployment/tsup.config.ts.example tsup.config.ts
-npm pkg set 'scripts.build=tsup' 'scripts.prebuild=npm run typecheck'
-npm ci --include=dev
-npm run verify
+## Project Architecture
+
+The codebase follows a modular, layered architecture (`Routes → Middleware → Controller → Service → Repository`), keeping SQL queries and transactions inside repositories:
+
+```text
+.
+├── src/
+│   ├── app.ts                          # Express app setup, CORS, body parsers, route mounting, 404 & error handlers
+│   ├── server.ts                       # Local HTTP server entry point, DB startup verification, graceful shutdown
+│   ├── config/
+│   │   ├── index.ts                    # Zod-validated environment configuration
+│   │   ├── db.ts                       # pg.Pool configuration (max: 10, idleTimeout: 30s, connTimeout: 5s)
+│   │   ├── db.repository.ts            # Startup DB connection & required-tables SQL queries
+│   │   ├── initDb.ts                   # Verifies PostgreSQL connectivity and users/events/bookings tables
+│   │   └── transaction.repository.ts   # Reusable BEGIN / COMMIT / ROLLBACK transaction helper
+│   ├── middleware/
+│   │   ├── auth.middleware.ts          # JWT Bearer / raw token verification, populates req.user
+│   │   ├── role.middleware.ts          # authorizeRole(role) check (401/403)
+│   │   ├── validate.middleware.ts      # Zod request body validation (400 with field errors)
+│   │   ├── notFound.middleware.ts      # 404 Route not found handler
+│   │   └── error.middleware.ts         # Centralized AppError, JSON SyntaxError (400), and 500 fallback
+│   ├── modules/
+│   │   ├── auth/                       # auth.routes.ts, controller, service, repository, validation, types
+│   │   ├── event/                      # event.routes.ts, controller, service, repository, validation, types
+│   │   └── booking/                    # booking.routes.ts, controller, service, repository, validation, types
+│   ├── types/
+│   │   └── express.d.ts                # Express Request.user augmentation ({ id: number; role: UserRole })
+│   └── utils/
+│       ├── AppError.ts                 # Custom operational error class
+│       ├── jwtHelpers.ts               # signToken & verifyToken (HS256)
+│       ├── parseId.ts                  # Strict positive 32-bit integer path ID parser
+│       └── passwordHelpers.ts          # bcrypt hashPassword (rounds: 10) & compareHash
+├── scripts/
+│   ├── check-db.mjs                    # Read-only PostgreSQL connectivity & 27-column schema verification
+│   ├── check-deps.mjs                  # Manifest, lockfile integrity, and TypeScript import verification
+│   ├── clean.mjs                       # Removes dist/
+│   └── smoke.mjs                       # Local compiled-app smoke test (no DB writes)
+├── tests/
+│   ├── concurrency.mjs                 # Concurrent booking & double-cancellation integration check
+│   └── EventHive.postman_collection.json # Sequential Postman collection (66 requests)
+├── deployment/                         # Inactive legacy tsup / dist deployment examples & notes
+├── schema.sql                          # PostgreSQL tables, constraints, indexes, and triggers
+├── vercel.json                         # Vercel Express preset config
+├── package.json
+└── tsconfig.json
 ```
 
-Keep native Vercel configuration for Git deployments even with tsup local builds. If using legacy dist-based CLI deployment specifically, read `deployment/README.md` first. The examples have not been built or deployed in this environment; tsup is not required in the native edition.
+## Installation and Setup
 
-## Test instructions
+### Prerequisites
+- **Node.js:** v22.x or v24.x (`.nvmrc` specifies `24`)
+- **PostgreSQL:** A local or hosted PostgreSQL instance (e.g., Neon)
 
-Use an isolated test database. Test accounts remain; if a test fails, fixture events/bookings may also remain. Do not run the mutating suites against production.
+### Steps
+1. Clone the repository and enter the project directory:
+   ```bash
+   git clone https://github.com/tamimhasanbd06/Event-Hive-B_8_A_2.git
+   cd Event-Hive-B_8_A_2
+   ```
+2. Install dependencies:
+   ```bash
+   npm ci --include=dev
+   ```
+3. Create your local `.env` file from `.env.example` and fill in your values:
+   ```bash
+   cp .env.example .env
+   ```
+4. Initialize the PostgreSQL database (on a **new/empty** database only—do not reset an existing populated database):
+   - Execute `schema.sql` against your PostgreSQL database using `psql` or your database console.
 
-- Import `tests/EventHive.postman_collection.json` in Postman, set collection `base_url` to the local or preview URL (no trailing slash), and run all 66 requests in order using Collection Runner. Check all assertions, not just HTTP status.
-- Additional regression tests check exact keys, UTC timestamps, status precedence, decimal prices, past cancellations, capacity, ownership and cascade behavior. Run with the server already running. PowerShell:
+## Environment Variables
 
-```powershell
-$env:BASE_URL = "http://localhost:5000"
-$env:ALLOW_TEST_WRITES = "1"
-npm run test:regression
-npm run test:concurrency
+Validated at startup via Zod in `src/config/index.ts` (see `.env.example`):
+
+| Variable | Required | Validation / Format | Default | Description |
+|---|---|---|---|---|
+| `DATABASE_URL` | Yes | Valid URL starting with `postgresql://` or `postgres://` | — | PostgreSQL connection string |
+| `JWT_SECRET` | Yes | String, minimum 32 characters | — | Secret key for HS256 JWT signing/verification |
+| `JWT_EXPIRES_IN` | No | Matches `^[1-9]\d*(s\|m\|h\|d)$` | `7d` | JWT expiration duration |
+| `PORT` | No | Integer `1`–`65535` | `5000` | Local HTTP server port (`src/server.ts`) |
+| `NODE_ENV` | No | `development` \| `production` \| `test` | `development` | Runtime environment |
+| `CORS_ORIGIN` | No | Valid URL | `http://localhost:3000` | Allowed CORS origin |
+
+Generate a secure random `JWT_SECRET`:
+```bash
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-- Bash equivalent: `ALLOW_TEST_WRITES=1 BASE_URL=http://localhost:5000 npm run test:regression`; `BASE_URL=http://localhost:5000 npm run test:concurrency`.
-- For expiration, sign a test token with an already elapsed `exp` using the isolated environment secret, call a protected route and confirm 401. Verify DB constraints, timestamps and rollback with disposable fixtures. Confirm seat invariant `available_seats = total_seats - SUM(confirmed tickets_booked)`.
-- Run the same suites after `npm start` and on a preview deployment. After production deployment run read-only smoke checks and only deliberately authorized test writes.
+## Running the Project Locally
 
-## Architecture and business rules
+Available scripts defined in `package.json`:
 
-`src/modules/{auth,event,booking}` contains separate routes, controllers, services and repositories. Event operations, booking creation and cancellation use transactions and consistent row locking. Existing booking prices remain fixed after event price changes. Both raw and Bearer Authorization headers are accepted. Validation and central error handling return safe JSON; SQL placeholders bind request values. Database constraints, FKs, timestamps, indexes and the confirmed-event delete guard are defined in `schema.sql`.
+| Command | Underlying Script | Description |
+|---|---|---|
+| `npm run dev` | `tsx watch src/server.ts` | Starts local server with hot reload (runs `initDatabase()` on boot) |
+| `npm run typecheck` | `tsc --noEmit` | Runs strict TypeScript type checking without emitting files |
+| `npm run build` | `tsc` | Compiles TypeScript from `src/` into `dist/` |
+| `npm start` | `node dist/server.js` | Runs the compiled production server |
 
-## API contract (assignment specification)
+Standalone utility scripts in `scripts/` (run directly with `node`, not defined as `npm run` scripts in `package.json`):
+- `node scripts/check-deps.mjs` — Verifies `package.json`, `package-lock.json`, integrity metadata, and source imports.
+- `node scripts/check-db.mjs` — Read-only check verifying PostgreSQL connectivity and all 27 expected columns across `users`, `events`, and `bookings`.
+- `node scripts/smoke.mjs` — Tests `dist/server.js` startup, bcrypt, JWT, Zod, and basic HTTP error responses without database queries (requires `npm run build` first).
+- `node scripts/clean.mjs` — Deletes `dist/`.
 
-The following endpoint examples are from the provided EventHive assignment specification and describe the target API contract. All paths are literal, and actual IDs/timestamps/tokens depend on the database.
+## API Documentation
 
-## 🌐 API Endpoints Specification (10 Endpoints)
+- **Base Prefix:** `/api/v1` (except health check `GET /`)
+- **Request Format:** `Content-Type: application/json` with `snake_case` fields. Bodies are validated with Zod `.strict()` (unknown fields are rejected with `400`). JSON body limit is `100kb`.
+- **Standard Success Envelope:** `{ "success": true, "message": "...", "data": ... }` (health check `GET /` returns `{ "message": "EventHive API is running" }`).
+- **Standard Error Envelope:** `{ "success": false, "message": "...", "errors"?: [{ "field": "...", "message": "..." }] }`.
 
-### 🔹 Authentication Module
+### Endpoint Overview
 
-#### 1. User Registration
-
-- **Endpoint:** `POST /api/v1/auth/signup`
-- **Access:** Public
-- **Request Body:** `role` is optional and defaults to `attendee` when omitted. Only `attendee` and `organizer` are accepted.
-  ```
-  {
-    "name": "Sarah Connor",
-    "email": "sarah@eventhive.com",
-    "password": "securePassword123",
-    "role": "organizer"
-  }
-  ```
-- **Success Response (201 Created):**
-  ```
-  {
-    "success": true,
-    "message": "User registered successfully",
-    "data": {
-      "id": 1,
-      "name": "Sarah Connor",
-      "email": "sarah@eventhive.com",
-      "role": "organizer",
-      "created_at": "2026-11-15T09:00:00.000Z",
-      "updated_at": "2026-11-15T09:00:00.000Z"
-    }
-  }
-  ```
-- **Error Cases:** `400` validation failure · `409` email already registered
-
-#### 2. User Login
-
-- **Endpoint:** `POST /api/v1/auth/login`
-- **Access:** Public
-- **Request Body:**
-  ```
-  {
-    "email": "sarah@eventhive.com",
-    "password": "securePassword123"
-  }
-  ```
-- **Success Response (200 OK):**
-  ```
-  {
-    "success": true,
-    "message": "Login successful",
-    "data": {
-      "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-      "user": {
-        "id": 1,
-        "name": "Sarah Connor",
-        "email": "sarah@eventhive.com",
-        "role": "organizer"
-      }
-    }
-  }
-  ```
-- **Error Cases:** `400` validation failure · `401` invalid email or password (use the same message for both cases)
+| # | Method | Path | Access | Description |
+|---|---|---|---|---|
+| — | `GET` | `/` | Public | Health check *(additional utility endpoint)* |
+| 1 | `POST` | `/api/v1/auth/signup` | Public | Register a new user |
+| 2 | `POST` | `/api/v1/auth/login` | Public | Authenticate user and issue JWT |
+| 3 | `POST` | `/api/v1/events` | Organizer | Create a new event |
+| 4 | `GET` | `/api/v1/events` | Public | List events (optional `?search=` filter) |
+| 5 | `GET` | `/api/v1/events/:id` | Public | Get event details with organizer |
+| 6 | `PATCH` | `/api/v1/events/:id` | Owner Organizer | Update an existing event |
+| 7 | `DELETE` | `/api/v1/events/:id` | Owner Organizer | Delete an event (if no confirmed bookings) |
+| 8 | `POST` | `/api/v1/bookings` | Authenticated | Book tickets for an event |
+| 9 | `GET` | `/api/v1/bookings` | Authenticated | List current user's bookings |
+| — | `GET` | `/api/v1/bookings/:id` | Booking Owner | Get a single booking by ID *(additional endpoint)* |
+| 10 | `PATCH` | `/api/v1/bookings/:id/cancel` | Booking Owner | Cancel a confirmed booking |
 
 ---
 
-### 🔹 Events Module
+### Health Check (Additional Endpoint)
 
-#### 3. Create Event
+#### `GET /`
+- **Access:** Public
+- **Response (`200 OK`):**
+```json
+{
+  "message": "EventHive API is running"
+}
+```
 
-- **Endpoint:** `POST /api/v1/events`
-- **Access:** Protected (`organizer` role only)
-- **Headers:** `Authorization: Bearer <JWT_TOKEN>` (or `Authorization: <JWT_TOKEN>`)
-- **Request Body:**
-  ```
-  {
-    "title": "TypeScript Advanced Architecture",
-    "description": "Deep dive into enterprise TS patterns and modular design.",
-    "category": "tech",
-    "date": "2026-12-10T10:00:00.000Z",
-    "location": "Dhaka Tech Hub",
-    "total_seats": 50,
-    "price": 1500.00
+---
+
+### Authentication Endpoints
+
+#### 1. `POST /api/v1/auth/signup`
+- **Access:** Public
+- **Request Body (`signupSchema`, `.strict()`):**
+  - `name` (string, required, trimmed, 1–100 chars)
+  - `email` (string, required, trimmed, valid email, max 150 chars, lowercased)
+  - `password` (string, required, min 8 chars, max 72 UTF-8 bytes)
+  - `role` (optional: `"attendee"` \| `"organizer"`, defaults to `"attendee"`)
+```json
+{
+  "name": "John Doe",
+  "email": "john@example.com",
+  "password": "Password123!",
+  "role": "attendee"
+}
+```
+- **Success Response (`201 Created`):**
+```json
+{
+  "success": true,
+  "message": "User registered successfully",
+  "data": {
+    "id": 1,
+    "name": "John Doe",
+    "email": "john@example.com",
+    "role": "attendee",
+    "created_at": "2026-11-30T15:00:00.000Z",
+    "updated_at": "2026-11-30T15:00:00.000Z"
   }
-  ```
-- **Success Response (201 Created):**
-  ```
-  {
-    "success": true,
-    "message": "Event created successfully",
-    "data": {
+}
+```
+- **Error Responses:**
+  - `400 Bad Request` — `"Validation Error"` (with `errors` array)
+  - `409 Conflict` — `"Email already registered"`
+
+#### 2. `POST /api/v1/auth/login`
+- **Access:** Public
+- **Request Body (`loginSchema`, `.strict()`):**
+  - `email` (string, required, trimmed, valid email, max 150 chars, lowercased)
+  - `password` (string, required, min 1 char, max 72 UTF-8 bytes)
+```json
+{
+  "email": "john@example.com",
+  "password": "Password123!"
+}
+```
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "message": "Login successful",
+  "data": {
+    "token": "<JWT_TOKEN>",
+    "user": {
       "id": 1,
-      "title": "TypeScript Advanced Architecture",
-      "description": "Deep dive into enterprise TS patterns and modular design.",
-      "category": "tech",
-      "date": "2026-12-10T10:00:00.000Z",
-      "location": "Dhaka Tech Hub",
-      "total_seats": 50,
-      "available_seats": 50,
-      "price": "1500.00",
-      "organizer_id": 1,
-      "created_at": "2026-11-15T10:30:00.000Z",
-      "updated_at": "2026-11-15T10:30:00.000Z"
+      "name": "John Doe",
+      "email": "john@example.com",
+      "role": "attendee"
     }
   }
-  ```
-  > 💡 **Developer Hint:** Extract `organizer_id` securely from the decoded JWT token (`req.user.id`), never from the request body. Initialize `available_seats = total_seats`.
-- **Error Cases:** `400` validation failure · `401` missing/invalid token · `403` caller is not an organizer
+}
+```
+- **Error Responses:**
+  - `400 Bad Request` — `"Validation Error"` (with `errors` array)
+  - `401 Unauthorized` — `"Invalid email or password"` (same message for unknown email and wrong password)
 
-#### 4. Get All Events (With Optional Search Query)
+---
 
-- **Endpoint:** `GET /api/v1/events` (or `GET /api/v1/events?search=TypeScript`)
-- **Access:** Public
-- **Query Parameters & Rules:**
-  - `search` *(optional)*: Case-insensitive partial match (`ILIKE`) on `title` or `description`. When omitted, return all events ordered by `created_at` descending (newest first).
-- **Success Response (200 OK):**
-  ```
-  {
-    "success": true,
-    "message": "Events retrieved successfully",
-    "data": [
-      {
-        "id": 1,
-        "title": "TypeScript Advanced Architecture",
-        "description": "Deep dive into enterprise TS patterns and modular design.",
-        "category": "tech",
-        "date": "2026-12-10T10:00:00.000Z",
-        "location": "Dhaka Tech Hub",
-        "total_seats": 50,
-        "available_seats": 50,
-        "price": "1500.00",
-        "organizer_id": 1,
-        "created_at": "2026-11-15T10:30:00.000Z",
-        "updated_at": "2026-11-15T10:30:00.000Z"
-      }
-    ]
+### Event Endpoints
+
+#### 3. `POST /api/v1/events`
+- **Access:** Protected (`authenticate`, `authorizeRole("organizer")`)
+- **Headers:** `Authorization: Bearer <JWT_TOKEN>` (or `Authorization: <JWT_TOKEN>`)
+- **Request Body (`createEventSchema`, `.strict()`):**
+  - `title` (string, required, trimmed, 1–255 chars)
+  - `description` (string, required, trimmed, min 1 char)
+  - `category` (string, required, trimmed, 1–100 chars)
+  - `date` (string, required, ISO 8601 datetime with timezone offset, e.g. `2026-12-30T15:00:00.000Z`)
+  - `location` (string, required, trimmed, min 1 char)
+  - `total_seats` (integer, required, `1`–`2147483647`)
+  - `price` (number, required, finite `>= 0`, `<= 9999999999.99`, at most 2 decimal places)
+```json
+{
+  "title": "Tech Meetup 2026",
+  "description": "Backend and PostgreSQL workshop",
+  "category": "Technology",
+  "date": "2026-12-30T15:00:00.000Z",
+  "location": "Dhaka",
+  "total_seats": 20,
+  "price": 250
+}
+```
+- **Success Response (`201 Created`):** `available_seats` is initialized to `total_seats`; `organizer_id` comes from `req.user.id`; `price` is returned as a PostgreSQL decimal string.
+```json
+{
+  "success": true,
+  "message": "Event created successfully",
+  "data": {
+    "id": 3,
+    "title": "Tech Meetup 2026",
+    "description": "Backend and PostgreSQL workshop",
+    "category": "Technology",
+    "date": "2026-12-30T15:00:00.000Z",
+    "location": "Dhaka",
+    "total_seats": 20,
+    "available_seats": 20,
+    "price": "250.00",
+    "organizer_id": 3,
+    "created_at": "2026-11-30T15:19:27.251Z",
+    "updated_at": "2026-11-30T15:19:27.251Z"
   }
-  ```
-  > 💡 An empty result returns `200` with `"data": []`.
+}
+```
+- **Error Responses:**
+  - `400 Bad Request` — `"Validation Error"`
+  - `401 Unauthorized` — `"Invalid or missing authentication token"`
+  - `403 Forbidden` — `"Forbidden"` (when role is not `organizer`)
 
-#### 5. Get Single Event by ID
-
-- **Endpoint:** `GET /api/v1/events/:id`
+#### 4. `GET /api/v1/events`
 - **Access:** Public
-- **Success Response (200 OK):**
-  ```
-  {
-    "success": true,
-    "message": "Event retrieved successfully",
-    "data": {
-      "id": 1,
-      "title": "TypeScript Advanced Architecture",
-      "description": "Deep dive into enterprise TS patterns and modular design.",
-      "category": "tech",
-      "date": "2026-12-10T10:00:00.000Z",
-      "location": "Dhaka Tech Hub",
-      "total_seats": 50,
-      "available_seats": 50,
-      "price": "1500.00",
-      "organizer_id": 1,
-      "organizer": {
-        "id": 1,
-        "name": "Sarah Connor",
-        "email": "sarah@eventhive.com"
+- **Query Parameters:** `search` (optional string; case-insensitive partial `ILIKE` match against `title` or `description`). Ordered newest first (`ORDER BY created_at DESC, id DESC`).
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "message": "Events retrieved successfully",
+  "data": [
+    {
+      "id": 3,
+      "title": "Tech Meetup 2026",
+      "description": "Backend and PostgreSQL workshop",
+      "category": "Technology",
+      "date": "2026-12-30T15:19:27.306Z",
+      "location": "Dhaka",
+      "total_seats": 20,
+      "available_seats": 18,
+      "price": "250.00",
+      "organizer_id": 3,
+      "created_at": "2026-11-30T15:19:27.251Z",
+      "updated_at": "2026-11-30T15:46:03.262Z"
+    }
+  ]
+}
+```
+- **Error Responses:**
+  - `400 Bad Request` — `"Validation Error"` if `search` query param is passed as a non-string (e.g., repeated query key array)
+
+#### 5. `GET /api/v1/events/:id`
+- **Access:** Public
+- **Path Parameters:** `id` (positive integer `1`–`2147483647`)
+- **Success Response (`200 OK`):** Includes nested `organizer` object (`id`, `name`, `email`).
+```json
+{
+  "success": true,
+  "message": "Event retrieved successfully",
+  "data": {
+    "id": 3,
+    "title": "Tech Meetup 2026",
+    "description": "Backend and PostgreSQL workshop",
+    "category": "Technology",
+    "date": "2026-12-30T15:19:27.306Z",
+    "location": "Dhaka",
+    "total_seats": 20,
+    "available_seats": 18,
+    "price": "250.00",
+    "organizer_id": 3,
+    "created_at": "2026-11-30T15:19:27.251Z",
+    "updated_at": "2026-11-30T15:46:03.262Z",
+    "organizer": {
+      "id": 3,
+      "name": "Test Organizer",
+      "email": "organizer-001@eventhive.test"
+    }
+  }
+}
+```
+- **Error Responses:**
+  - `400 Bad Request` — `"Invalid id"`
+  - `404 Not Found` — `"Event not found"`
+
+#### 6. `PATCH /api/v1/events/:id`
+- **Access:** Protected (`authenticate`; service enforces owning organizer `user.role === "organizer" && event.organizer_id === user.id`)
+- **Path Parameters:** `id` (positive integer `1`–`2147483647`)
+- **Request Body (`updateEventSchema`, `.strict()`):** Partial `createEventSchema`; at least one field is required.
+- **Behavior:** Locks the event row with `FOR UPDATE`. If `total_seats` is updated, recalculates `available_seats = total_seats - confirmed_tickets_sold`. Price changes do not affect existing bookings' `total_price`.
+  - *Implementation Note:* `validateRequest(updateEventSchema)` runs as route middleware before `controller.update` checks existence (`404`) and ownership (`403`), so an invalid or empty body returns `400` even if the event does not exist or belongs to another organizer.
+- **Success Response (`200 OK`):** `{ "success": true, "message": "Event updated successfully", "data": <EventRow> }`
+- **Error Responses:**
+  - `400 Bad Request` — `"Validation Error"`, `"Invalid id"`, or `"Total seats cannot be lower than confirmed tickets"`
+  - `401 Unauthorized` — `"Invalid or missing authentication token"`
+  - `403 Forbidden` — `"Forbidden"`
+  - `404 Not Found` — `"Event not found"`
+
+#### 7. `DELETE /api/v1/events/:id`
+- **Access:** Protected (`authenticate`; service enforces owning organizer)
+- **Path Parameters:** `id` (positive integer `1`–`2147483647`)
+- **Behavior:** Locks the event row with `FOR UPDATE`. Blocks deletion if confirmed bookings exist; otherwise deletes the event (cancelled bookings cascade-delete via `ON DELETE CASCADE`).
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "message": "Event deleted successfully",
+  "data": null
+}
+```
+- **Error Responses:**
+  - `400 Bad Request` — `"Invalid id"` or `"Event has confirmed bookings"`
+  - `401 Unauthorized` — `"Invalid or missing authentication token"`
+  - `403 Forbidden` — `"Forbidden"`
+  - `404 Not Found` — `"Event not found"`
+
+---
+
+### Booking Endpoints
+
+All `/api/v1/bookings` routes require authentication (`router.use(authenticate)`).
+
+#### 8. `POST /api/v1/bookings`
+- **Access:** Protected (`authenticate`; both `attendee` and `organizer` roles allowed, except the event's own organizer)
+- **Request Body (`createBookingSchema`, `.strict()`):**
+  - `event_id` (integer, required, `1`–`2147483647`)
+  - `tickets_booked` (integer, required, `1`–`2147483647`)
+```json
+{
+  "event_id": 3,
+  "tickets_booked": 2
+}
+```
+- **Success Response (`201 Created`):**
+```json
+{
+  "success": true,
+  "message": "Tickets booked successfully",
+  "data": {
+    "id": 2,
+    "event_id": 3,
+    "attendee_id": 4,
+    "tickets_booked": 2,
+    "total_price": "500.00",
+    "status": "confirmed",
+    "created_at": "2026-11-30T15:19:27.875Z",
+    "updated_at": "2026-11-30T15:19:27.875Z"
+  }
+}
+```
+- **Error Responses:**
+  - `400 Bad Request` — `"Validation Error"`, `"Event already passed"`, `"Insufficient available seats for this event"`, or `"Booking total exceeds supported amount"`
+  - `401 Unauthorized` — `"Invalid or missing authentication token"`
+  - `403 Forbidden` — `"Cannot book your own event"`
+  - `404 Not Found` — `"Event not found"`
+
+#### 9. `GET /api/v1/bookings`
+- **Access:** Protected (`authenticate`)
+- **Behavior:** Returns only bookings where `attendee_id = req.user.id`, ordered newest first (`ORDER BY b.created_at DESC, b.id DESC`), with nested `event` summary. Returns `data: []` when the user has no bookings.
+  - *Implementation Note:* Because `event` is constructed via PostgreSQL `json_build_object(...)`, `event.date` is serialized by PostgreSQL in ISO-8601 offset format (e.g., `+00:00`) rather than `Z`.
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "message": "Bookings retrieved successfully",
+  "data": [
+    {
+      "id": 2,
+      "event": {
+        "id": 3,
+        "title": "Tech Meetup 2026",
+        "date": "2026-12-30T15:19:27.306+00:00",
+        "location": "Dhaka"
       },
-      "created_at": "2026-11-15T10:30:00.000Z",
-      "updated_at": "2026-11-15T10:30:00.000Z"
-    }
-  }
-  ```
-  > 💡 **Developer Hint:** If you are comfortable with SQL `JOIN`, you can fetch the event and organizer in a single query. Otherwise, query the `events` table first, then query the `users` table by `organizer_id`, and attach the `organizer` object using JavaScript/TypeScript object manipulation.
-- **Error Cases:** `400` invalid id · `404` event not found
-
-#### 6. Update Event
-
-- **Endpoint:** `PATCH /api/v1/events/:id`
-- **Access:** Protected (`organizer` role who created the event; any other user gets `403`)
-- **Headers:** `Authorization: Bearer <JWT_TOKEN>` (or `Authorization: <JWT_TOKEN>`)
-- **Updatable fields:** `title`, `description`, `category`, `date`, `location`, `total_seats`, `price` (at least one required).
-- **Request Body:**
-  ```
-  {
-    "title": "TypeScript Masterclass",
-    "total_seats": 60
-  }
-  ```
-  > 💡 **Developer Hint:** Only the fields present in the request body should be changed. Build the `SET` part of your `UPDATE` query dynamically from the provided fields, and keep every value parameterized (`$1, $2, ...`). Never insert user input directly into the SQL text.
-  >
-  > ⚠️ **Business Rule (Seat Adjustment):** Count the confirmed tickets already sold for the event (the sum of `tickets_booked` for its bookings with status `confirmed`). When `total_seats` is updated, set `available_seats = new_total_seats - sold`. If `total_seats` is not part of the request, `available_seats` stays unchanged. If that value would be negative (the new total is lower than the tickets already sold), reject with `400 Bad Request`.
-  >
-  > *Example:* an event has 50 seats and 10 are sold. Updating `total_seats` to 60 gives `available_seats = 50`.
-  >
-  > Changing `price` affects only future bookings. Existing bookings keep their original `total_price`.
-- **Success Response (200 OK):** *(the example assumes no tickets have been sold yet)*
-  ```
-  {
-    "success": true,
-    "message": "Event updated successfully",
-    "data": {
-      "id": 1,
-      "title": "TypeScript Masterclass",
-      "description": "Deep dive into enterprise TS patterns and modular design.",
-      "category": "tech",
-      "date": "2026-12-10T10:00:00.000Z",
-      "location": "Dhaka Tech Hub",
-      "total_seats": 60,
-      "available_seats": 60,
-      "price": "1500.00",
-      "organizer_id": 1,
-      "created_at": "2026-11-15T10:30:00.000Z",
-      "updated_at": "2026-11-15T11:00:00.000Z"
-    }
-  }
-  ```
-- **Error Cases:** `400` validation failure / empty body / `total_seats` below tickets sold · `401` · `403` not the owner · `404` event not found
-
-#### 7. Delete Event
-
-- **Endpoint:** `DELETE /api/v1/events/:id`
-- **Access:** Protected (`organizer` role who created the event)
-- **Headers:** `Authorization: Bearer <JWT_TOKEN>` (or `Authorization: <JWT_TOKEN>`)
-- **Business Rule:** Before deleting, check whether the event has any bookings with status `confirmed`. If any exist, prohibit deletion and return `400 Bad Request` to preserve booking history. Otherwise delete the event. Any remaining `cancelled` bookings of that event are removed together with it (cascade delete).
-- **Success Response (200 OK):**
-  ```
-  {
-    "success": true,
-    "message": "Event deleted successfully",
-    "data": null
-  }
-  ```
-- **Error Cases:** `400` event has confirmed bookings · `401` · `403` not the owner · `404` event not found
-
----
-
-### 🔹 Bookings Module
-
-#### 8. Book Event Tickets
-
-- **Endpoint:** `POST /api/v1/bookings`
-- **Access:** Protected (`attendee` or `organizer`)
-- **Headers:** `Authorization: Bearer <JWT_TOKEN>` (or `Authorization: <JWT_TOKEN>`)
-- **Request Body:**
-  ```
-  {
-    "event_id": 1,
-    "tickets_booked": 2
-  }
-  ```
-- **Business Rules:**
-  1. Find the event by `event_id`. If not found, return `404 Not Found`.
-  2. If the event's `organizer_id` equals `req.user.id`, return `403 Forbidden` (organizers cannot book their own events).
-  3. If the event `date` has already passed, return `400 Bad Request`.
-  4. Check if `available_seats >= tickets_booked`. If insufficient, return `400 Bad Request` (Sold Out / Insufficient seats).
-  5. Calculate `total_price = event.price * tickets_booked`.
-  6. Decrement `available_seats` on the event and insert the booking record with status `confirmed`.
-- **Success Response (201 Created):**
-  ```
-  {
-    "success": true,
-    "message": "Tickets booked successfully",
-    "data": {
-      "id": 1,
-      "event_id": 1,
-      "attendee_id": 2,
       "tickets_booked": 2,
-      "total_price": "3000.00",
+      "total_price": "500.00",
       "status": "confirmed",
-      "created_at": "2026-11-15T11:15:00.000Z",
-      "updated_at": "2026-11-15T11:15:00.000Z"
+      "created_at": "2026-11-30T15:19:27.875Z"
     }
+  ]
+}
+```
+- **Error Responses:**
+  - `401 Unauthorized` — `"Invalid or missing authentication token"`
+
+#### `GET /api/v1/bookings/:id` *(Additional Endpoint)*
+- **Access:** Protected (`authenticate`; service enforces `booking.attendee_id === req.user.id`)
+- **Path Parameters:** `id` (positive integer `1`–`2147483647`)
+- **Note:** This endpoint is implemented in `src/modules/booking/booking.routes.ts` in addition to the 10 core endpoints.
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "message": "Booking retrieved successfully",
+  "data": {
+    "id": 2,
+    "attendee_id": 4,
+    "event": {
+      "id": 3,
+      "title": "Tech Meetup 2026",
+      "date": "2026-12-30T15:19:27.306+00:00",
+      "location": "Dhaka"
+    },
+    "tickets_booked": 2,
+    "total_price": "500.00",
+    "status": "confirmed",
+    "created_at": "2026-11-30T15:19:27.875Z"
   }
-  ```
-- **Error Cases:** `400` validation failure / insufficient seats / event already passed · `401` · `403` organizer booking own event · `404` event not found
+}
+```
+- **Error Responses:**
+  - `400 Bad Request` — `"Invalid id"`
+  - `401 Unauthorized` — `"Invalid or missing authentication token"`
+  - `403 Forbidden` — `"Forbidden"`
+  - `404 Not Found` — `"Booking not found"`
 
-#### 9. Get User Bookings
-
-- **Endpoint:** `GET /api/v1/bookings`
-- **Access:** Protected (any authenticated user; returns only the bookings of `req.user.id`, newest first)
-- **Headers:** `Authorization: Bearer <JWT_TOKEN>` (or `Authorization: <JWT_TOKEN>`)
-- **Success Response (200 OK):**
-  ```
-  {
-    "success": true,
-    "message": "Bookings retrieved successfully",
-    "data": [
-      {
-        "id": 1,
-        "event": {
-          "id": 1,
-          "title": "TypeScript Masterclass",
-          "date": "2026-12-10T10:00:00.000Z",
-          "location": "Dhaka Tech Hub"
-        },
-        "tickets_booked": 2,
-        "total_price": "3000.00",
-        "status": "confirmed",
-        "created_at": "2026-11-15T11:15:00.000Z"
-      }
-    ]
+#### 10. `PATCH /api/v1/bookings/:id/cancel`
+- **Access:** Protected (`authenticate`; booking owner only)
+- **Path Parameters:** `id` (positive integer `1`–`2147483647`)
+- **Behavior:** Inside a transaction, checks existence/ownership, locks the event row first and then the booking row (`FOR UPDATE`), re-validates ownership, rejects already-cancelled bookings (`409`) and past events (`400`), sets `status = 'cancelled'` (triggering `updated_at` refresh), and restores `available_seats += tickets_booked`.
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "message": "Booking cancelled successfully",
+  "data": {
+    "id": 3,
+    "event_id": 3,
+    "attendee_id": 4,
+    "tickets_booked": 1,
+    "total_price": "250.00",
+    "status": "cancelled",
+    "created_at": "2026-11-30T15:46:00.164Z",
+    "updated_at": "2026-11-30T15:46:03.262Z"
   }
+}
+```
+- **Error Responses:**
+  - `400 Bad Request` — `"Invalid id"` or `"Event already passed"`
+  - `401 Unauthorized` — `"Invalid or missing authentication token"`
+  - `403 Forbidden` — `"Forbidden"`
+  - `404 Not Found` — `"Booking not found"`
+  - `409 Conflict` — `"Booking already cancelled"`
+
+## Authentication and Authorization
+
+- **JWT Signing (`src/utils/jwtHelpers.ts`):** Uses `jsonwebtoken` with algorithm `HS256`, payload `{ id, role }`, and expiry `JWT_EXPIRES_IN` (default `7d`).
+- **Token Extraction (`src/middleware/auth.middleware.ts`):** Reads the `Authorization` header, trims whitespace, strips an optional case-insensitive `Bearer ` prefix (`header.replace(/^Bearer\s+/i, '')`), and verifies signature, `exp` presence, valid positive integer `id`, and valid `role`. Both `Authorization: Bearer <JWT_TOKEN>` and `Authorization: <JWT_TOKEN>` are accepted.
+- **Request Context (`src/types/express.d.ts`):** Attaches `req.user = { id, role }`.
+- **Password Security (`src/utils/passwordHelpers.ts`):** Uses `bcrypt.hash(plainPassword, 10)`. Password hashes are never returned in API responses.
+
+## User Roles and Permissions
+
+| Action | Public | `attendee` | `organizer` (non-owner) | `organizer` (owner) |
+|---|---|---|---|---|
+| Signup / Login | Yes | Yes | Yes | Yes |
+| List / View Events (`GET /events`, `GET /events/:id`) | Yes | Yes | Yes | Yes |
+| Create Event (`POST /events`) | No (`401`) | No (`403`) | Yes (`201`) | Yes (`201`) |
+| Update / Delete Event (`PATCH` / `DELETE /events/:id`) | No (`401`) | No (`403`) | No (`403`) | Yes (`200`) |
+| Create Booking (`POST /bookings`) | No (`401`) | Yes (`201`) | Yes (`201`) | No (`403` own event) |
+| View Own Bookings (`GET /bookings`, `GET /bookings/:id`) | No (`401`) | Own only | Own only | Own only |
+| Cancel Booking (`PATCH /bookings/:id/cancel`) | No (`401`) | Owner only | Owner only | Owner only |
+
+## Event Management
+
+- All events are publicly visible (no draft/published status flag).
+- `GET /api/v1/events` supports optional `?search=` filtering with case-insensitive partial matching (`ILIKE`) on `title` or `description`, sorted newest first (`created_at DESC, id DESC`).
+- Creating an event sets `available_seats = total_seats` and `organizer_id = req.user.id`.
+- Updating `total_seats` recalculates `available_seats = total_seats - SUM(confirmed tickets_booked)` inside a `FOR UPDATE` transaction and returns `400` if negative.
+- Deleting an event is blocked (`400`) when confirmed bookings exist, while cancelled bookings are removed automatically via `ON DELETE CASCADE`.
+
+## Booking Management
+
+- Both `attendee` and `organizer` users can book tickets for events they did not organize.
+- Booking checks (inside a transaction with `SELECT ... FOR UPDATE` on the event row):
+  - Non-existent event → `404`
+  - Booking own event (`organizer_id === user.id`) → `403`
+  - Past event (`date <= now`) → `400`
+  - Insufficient `available_seats` → `400`
+  - `total_price` computed in PostgreSQL as `tickets_booked::integer * price::numeric` with a `BigInt` overflow guard (`NUMERIC(20, 2)`).
+- Cancellation locks the event row first and the booking row second to prevent deadlocks, restores `available_seats`, updates `status` to `'cancelled'`, and triggers `updated_at` refresh.
+
+## Error Handling and Validation
+
+- **Input Validation (`src/middleware/validate.middleware.ts`):** Parses `req.body` with Zod `.safeParse()` and forwards `AppError(400, "Validation Error", errors)` with `{ field, message }` items.
+- **Path ID Validation (`src/utils/parseId.ts`):** Accepts only positive decimal integers `1`–`2147483647`; rejects invalid values with `AppError(400, "Invalid id")`.
+- **Unmatched Routes (`src/middleware/notFound.middleware.ts`):** Forwards `AppError(404, "Route not found")`.
+- **Global Error Handler (`src/middleware/error.middleware.ts`):** Handles `AppError`, malformed JSON `SyntaxError` (`400`, `"Invalid JSON request body"`), and unexpected errors (`500`, `"Internal Server Error"`) without leaking stack traces or SQL errors.
+
+## Database and Transaction Information
+
+Schema is defined in `schema.sql` using native PostgreSQL (`pg.Pool`, no ORM):
+
+- **`users`:** `id` (`SERIAL PK`), `name` (`VARCHAR(100) NOT NULL`), `email` (`VARCHAR(150) UNIQUE NOT NULL`), `password` (`TEXT NOT NULL`), `role` (`VARCHAR(20) NOT NULL DEFAULT 'attendee' CHECK (role IN ('attendee', 'organizer'))`), `created_at`, `updated_at` (`TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP`).
+- **`events`:** `id` (`SERIAL PK`), `title` (`VARCHAR(255) NOT NULL`), `description` (`TEXT NOT NULL`), `category` (`VARCHAR(100) NOT NULL`), `date` (`TIMESTAMPTZ NOT NULL`), `location` (`TEXT NOT NULL`), `total_seats` (`INTEGER NOT NULL CHECK (total_seats > 0)`), `available_seats` (`INTEGER NOT NULL`), `price` (`NUMERIC(12, 2) NOT NULL CHECK (price >= 0)`), `organizer_id` (`INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT`), `created_at`, `updated_at`, and `CHECK (available_seats >= 0 AND available_seats <= total_seats)`.
+- **`bookings`:** `id` (`SERIAL PK`), `event_id` (`INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE`), `attendee_id` (`INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT`), `tickets_booked` (`INTEGER NOT NULL CHECK (tickets_booked > 0)`), `total_price` (`NUMERIC(20, 2) NOT NULL CHECK (total_price >= 0)`), `status` (`VARCHAR(20) NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed', 'cancelled'))`), `created_at`, `updated_at`.
+- **Indexes & Triggers:** Indexes on `events(organizer_id)`, `events(created_at DESC)`, `bookings(event_id, status)`, and `bookings(attendee_id, created_at DESC)`; `BEFORE UPDATE` `update_timestamp()` trigger on all three tables; `BEFORE DELETE` `prevent_confirmed_event_delete()` trigger on `events`.
+- **Transactions & Locking:** `src/config/transaction.repository.ts` wraps seat-mutating and event-mutation flows in `BEGIN` / `COMMIT` / `ROLLBACK` on a single `PoolClient` with `SELECT ... FOR UPDATE`.
+
+## Testing Instructions
+
+### Checks Executed & Verified in This Environment
+- `npm run typecheck` (`tsc --noEmit`) — Passed (exit code `0`).
+- `node scripts/check-deps.mjs` — Passed (`35` TS files, `7` external runtime imports, `15` direct packages, `146` locked entries).
+- `node scripts/check-db.mjs` — Passed (verified live PostgreSQL connectivity and all `27` expected columns across `users`, `events`, and `bookings`).
+- Non-destructive live `GET` probes on `https://event-hive-b-8-a-2.vercel.app/` (`/`, `/api/v1/events`, `/api/v1/events/3`, `/api/v1/events/abc`, `/api/v1/events/2147483647`, unauthenticated `/api/v1/bookings`, and an unmatched route) — Passed with expected HTTP statuses and JSON structures.
+- Local API verification against `http://localhost:5000` (previously executed during development): organizer update (`200`), attendee event update/delete rejection (`403`), organizer delete + `404` check, attendee booking creation (`201`) + seat decrement, organizer self-booking rejection (`403`), booking list (`200`), `GET /api/v1/bookings/:id` (`200` / `403` / `404`), and booking cancellation (`200` / `403` / `409`) with seat restoration.
+
+### Available Tests Not Executed in This Audit
+- **Postman Collection (`tests/EventHive.postman_collection.json`):** Contains 66 sequential API requests (`00 Health`, `01 Auth`, `02 Events`, `03 Bookings`, `04 Past events`). Import into Postman, set `base_url` (e.g., `http://localhost:5000`), and run against a **dedicated test database** (never production).
+- **Concurrency Test (`tests/concurrency.mjs`):** Run against a running server backed by a dedicated test database:
+  ```bash
+  node tests/concurrency.mjs
   ```
-  > 💡 **Developer Hint:** You can populate the nested `event` object using a SQL `JOIN`, or by querying the user's bookings first, fetching the matching events from the `events` table, and structuring the nested `event` object using JavaScript/TypeScript object manipulation. An empty list returns `200` with `"data": []`.
-- **Error Cases:** `401` missing/invalid token
+  (Supports `BASE_URL` environment variable; defaults to `http://localhost:5000`.)
+- **Compiled Smoke Test (`scripts/smoke.mjs`):** Run `npm run build` followed by `node scripts/smoke.mjs`.
 
-#### 10. Cancel Booking
+## Deployment Information
 
-- **Endpoint:** `PATCH /api/v1/bookings/:id/cancel`
-- **Access:** Protected (any authenticated user, attendee or organizer, who owns the booking)
-- **Headers:** `Authorization: Bearer <JWT_TOKEN>` (or `Authorization: <JWT_TOKEN>`)
-- **Business Rules:**
-  1. Find the booking. If it does not exist, return `404 Not Found`. If it exists but `attendee_id` is not `req.user.id`, return `403 Forbidden`.
-  2. If the booking status is already `cancelled`, return `409 Conflict`.
-  3. If the event `date` has already passed, return `400 Bad Request` (a booking cannot be cancelled after the event has started).
-  4. Update the booking status to `cancelled` and add `tickets_booked` back to the event's `available_seats`.
-- **Success Response (200 OK):**
-  ```
-  {
-    "success": true,
-    "message": "Booking cancelled successfully",
-    "data": {
-      "id": 1,
-      "event_id": 1,
-      "attendee_id": 2,
-      "tickets_booked": 2,
-      "total_price": "3000.00",
-      "status": "cancelled",
-      "created_at": "2026-11-15T11:15:00.000Z",
-      "updated_at": "2026-11-15T12:00:00.000Z"
-    }
-  }
-  ```
-- **Error Cases:** `400` invalid id / event already passed · `401` · `403` booking belongs to another user · `404` booking not found · `409` already cancelled
+Configured for **Vercel** using the Express framework preset in `vercel.json`:
+```json
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "express",
+  "installCommand": "npm ci --include=dev",
+  "buildCommand": "npm run typecheck"
+}
+```
+- `.vercelignore` excludes local `.env`, `node_modules`, `dist`, and `.git` artifacts from uploads; Vercel uses `src/app.ts` directly.
+- Set `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, and `CORS_ORIGIN` in the Vercel project environment variables (do not set `PORT` on Vercel).
+- Legacy `tsup` / prebuilt `dist` deployment examples are preserved separately in `deployment/` and are inactive.
 
----
+## Assignment Requirement Coverage
 
-## 🚨 Response Patterns & HTTP Status Codes
+- **10 Mandatory Endpoints:** All 10 required endpoints (`/api/v1/auth/signup`, `/api/v1/auth/login`, `/api/v1/events`, `/api/v1/events/:id`, `/api/v1/bookings`, `/api/v1/bookings/:id/cancel`) are implemented in Express routes and controllers.
+- **Additional Implemented Endpoints:** `GET /` (health check) and `GET /api/v1/bookings/:id` (single booking lookup by owner).
+- **Core Rules Verified in Source Code:** Role-based access control, ownership enforcement, `available_seats` initialization and recalculation, non-retroactive price updates, past-event guards, confirmed-booking delete protection, transaction-safe `FOR UPDATE` locking, parameterized SQL, and Zod validation.
 
-- **Standard Success Response Structure:**
-  ```
-  {
-    "success": true,
-    "message": "Operation description",
-    "data": {}
-  }
-  ```
-- **Standard Error Response Structure:**
-  ```
-  {
-    "success": false,
-    "message": "Validation Error",
-    "errors": [{ "field": "tickets_booked", "message": "Must be at least 1" }]
-  }
-  ```
-  > Business-rule failures (for example sold out, or deletion blocked) return a clear `message` such as `"Insufficient available seats for this event"`. The `errors` array is optional for them. Never expose stack traces or raw SQL errors.
-- **HTTP Status Codes Reference:**
-  - `200 OK`: Successful `GET`, `PATCH`, `DELETE` requests.
-  - `201 Created`: Successful `POST` request resulting in resource creation.
-  - `400 Bad Request`: Zod validation failure, invalid input, sold-out/insufficient seats, booking or cancelling for an event that already passed, `total_seats` lower than tickets sold, or deletion prohibited due to active bookings.
-  - `401 Unauthorized`: Missing, expired, or invalid JWT token.
-  - `403 Forbidden`: Valid token but insufficient role permissions, an organizer booking their own event, or attempting to access/modify resources owned by another user.
-  - `404 Not Found`: Requested resource (`event`, `booking`, `user`) does not exist.
-  - `409 Conflict`: Duplicate unique email, or conflicting state (e.g., cancelling an already cancelled booking).
-  - `500 Internal Server Error`: Unexpected server or database failure.
+## Important Notes
 
----
-
-
-## Verification status
-
-The dependency audit is documented in `DEPLOYMENT_AUDIT.md`. The synchronized package lock was regenerated offline by npm 10.9.2; `npm ci --dry-run --offline --include=dev --ignore-scripts` and the source import audit passed. These are static/plan checks, not a real dependency installation. Full offline installation failed with ENOTCACHED (Zod tarball); registry DNS is unavailable here. Full strict typecheck, production build, smoke test, Postman, database checks and Vercel deployment must be run on Node 24 with network access. Earlier audit reports are historical, not proof of successful execution.
+- **Use an Isolated Database for Tests:** Both `tests/EventHive.postman_collection.json` and `tests/concurrency.mjs` create test user accounts that remain in the database. Never run mutating test suites against a production database.
+- **Additional Endpoint Scope:** `GET /api/v1/bookings/:id` is implemented beyond the 10 core assignment routes.
+- **Validation vs. Ownership Order on `PATCH /api/v1/events/:id`:** Because `validateRequest(updateEventSchema)` executes as middleware before `eventService.update`, invalid or empty payloads return `400 Validation Error` prior to `404` existence or `403` ownership checks.
+- **Nested Date Format in Booking Responses:** `GET /api/v1/bookings` and `GET /api/v1/bookings/:id` serialize `event.date` via PostgreSQL `json_build_object`, producing a `+00:00` UTC offset string instead of `Z`.
